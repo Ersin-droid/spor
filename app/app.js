@@ -403,20 +403,20 @@
     bDay = Math.min(bDay, S.own.length - 1);
     const list = bList(), pl = planOf(list.map(ownSlot)), cnt = {};
     pl.forEach(({ sl, id }) => { if (id) cnt[sl.t] = (cnt[sl.t] || 0) + sl.sets; });
-    const all = new Set(S.own.flat().map(x => ownSlot(x).t)), miss = ['Bacak', 'Göğüs', 'Sırt', 'Omuz', 'Triceps', 'Biseps', 'Bilek'].filter(t => !all.has(t));
+    const rv = S.own.some(x => x.length) ? coach() : null;
     return `<header class="top"><h1>Programım</h1><p>Bir kez kur, istediğin zaman değiştir. Her değişiklik hemen kaydedilir.</p></header>
       <div class="seg" role="group" aria-label="Programın günleri">
         ${S.own.map((_, i) => `<button data-act="bday" data-v="${i}" aria-pressed="${i === bDay}">${LETTERS[i]} günü</button>`).join('')}
         ${S.own.length < LETTERS.length ? '<button data-act="badd" aria-label="Yeni gün ekle">+ Gün</button>' : ''}
       </div>
       <p class="meta">${list.length ? `${list.length} hareket, yaklaşık ${minutes(pl)} dakika. Set: ${Object.keys(cnt).map(t => t.toLocaleLowerCase('tr') + '\u00a0' + cnt[t]).join(', ')}.` : 'Bu gün boş. Aşağıdan hareket ekle.'}</p>
+      ${rv ? `<button class="card review ${rv.level}" data-act="coach"><span class="txt"><b>${rv.verdict}</b><span>${rv.items.length ? `${rv.items.length} öneriyi gör` : 'Yorumu gör'}</span></span><span aria-hidden="true">›</span></button>` : ''}
       <ul class="list">${pl.map(({ sl, id }, i) => `
         <li class="move build"><button class="card" data-act="bedit" data-k="${sl.k}">${thumb(sl.id)}<span class="txt"><span class="tag ${sl.t === 'Biseps' || sl.t === 'Bilek' ? 'hot' : ''}">${sl.t}</span><b>${esc(EX[sl.id].n)}</b>
           <span>${sl.sets} set, ${span(sl.lo, sl.hi)} ${unit(sl.id)}${sl.pair ? (list[i + 1] && list[i + 1].k === sl.pair ? '. Alttakiyle dönüşümlü' : '. Üsttekiyle dönüşümlü') : ''}${blocked(sl.id) ? (id ? `. Elendi, yerine ${esc(EX[id].n)}` : '. Elendi, yerine hareket yok') : ''}</span></span></button>
           <span class="ord"><button data-act="bmove" data-k="${sl.k}" data-v="-1" ${i ? '' : 'disabled'} aria-label="${esc(EX[sl.id].n)}, yukarı taşı">↑</button><button data-act="bmove" data-k="${sl.k}" data-v="1" ${i < list.length - 1 ? '' : 'disabled'} aria-label="${esc(EX[sl.id].n)}, aşağı taşı">↓</button></span></li>`).join('')}</ul>
       <div class="acts"><button class="btn ${list.length ? 'ghost' : 'main'}" data-act="bpick">Hareket ekle</button>
         <button class="btn ${list.length ? 'main' : 'ghost'}" data-act="buse">${isOwn() ? 'Tamam' : 'Bu programı kullan'}</button></div>
-      ${miss.length && list.length ? `<p class="meta">Programında şu an olmayan bölgeler: ${miss.map(t => t.toLocaleLowerCase('tr')).join(', ')}.</p>` : ''}
       ${S.own.length > 1 ? `<button class="link danger" data-act="bdelDay">${LETTERS[bDay]} gününü sil</button>` : ''}
       <button class="link danger" data-act="bdel">Programımı sil</button>`;
   }
@@ -439,6 +439,20 @@
         <button class="btn ghost" data-act="form" data-id="${x.id}">Nasıl yapılır?</button>
         <button class="btn ghost" data-act="bswap" data-k="${k}">Başka hareketle değiştir</button>
         <button class="btn warn" data-act="bremove" data-k="${k}">Programdan çıkar</button></div>`);
+  }
+  /* Yorumcu (coach.js) */
+  let cUndo = [], cRev = null;
+  const perWeek = () => ({ g3: 7 / 3, pcc: 3, scp: 3 }[(S.settings.rem || {}).freq] || 3.5);
+  const coach = () => window.Coach.review(S.own, { perWeek: perWeek(), blocked, defaults, minutes: l => minutes(planOf(l.map(ownSlot))), resolve: l => planOf(l.map(ownSlot)).map(x => x.id) });
+  function coachSheet() {
+    const r = cRev = coach();
+    sheet(`<h2>${r.verdict}</h2><p class="hint">Haftada ortalama ${nf(Math.round(perWeek() * 10) / 10)} antrenmana göre hesaplandı.</p>
+      ${cUndo.length ? '<button class="btn small ghost cundo" data-act="cundo">Son değişikliği geri al</button>' : ''}
+      ${r.items.length ? `<ul class="tipsList">${r.items.map((x, i) => `<li class="${x.level}"><b>${esc(x.t)}</b><p>${esc(x.why)}</p>${x.fix ? `<button class="btn small" data-act="capply" data-i="${i}">${esc(x.fix.label)}</button>` : ''}</li>`).join('')}</ul>` : ''}
+      ${r.good.length ? `<h3>İyi yanları</h3><ul class="good">${r.good.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <h3>Haftalık set</h3><ul class="bars">${r.bars.map(b => `<li><span>${GROUPS[b.g]}</span><i><u class="${b.state === 'az' || b.state === 'çok' ? 'off' : ''}" style="width:${Math.min(100, b.n / window.Coach.HIGH * 100)}%"></u></i><span>${nf(Math.round(b.n))}, ${b.state}</span></li>`).join('')}</ul>
+      <p class="hint">Bir kas başka harekette yardımcı çalışıyorsa yarım set sayılır. Yorumlar genel antrenman kurallarına dayanır, vücudunu tanımaz. Ağrın varsa bunlara değil bir uzmana güven.</p>
+      <div class="acts"><button class="btn main" data-act="close">Tamam</button></div>`);
   }
   /* Geri al yalnızca programı döndürür; bu arada başlayan antrenmana dokunmaz. */
   function bUndo(before) { return () => { if (busy()) return; const b = JSON.parse(before); S.own = b.own; useMode(b.mode); save(); render(); }; }
@@ -534,6 +548,9 @@
     },
     bnew: d => { S.own = d.v === 'copy' ? copyReady() : [[]]; S.mode = 'ready'; save(); ACT.build({}); },
     bday: d => { bDay = +d.v; render(); },
+    coach: () => { cUndo = []; coachSheet(); },
+    capply: d => { const f = cRev.items[d.i].fix; cUndo.push(JSON.stringify(S.own)); S.own = f.days.map(fixPairs); save(); render(); coachSheet(); },
+    cundo: () => { S.own = JSON.parse(cUndo.pop()); save(); render(); coachSheet(); },
     badd: () => { if (S.own.length >= LETTERS.length) return; S.own.push([]); bDay = S.own.length - 1; save(); render(); },
     bdelDay: () => { const b = bSnap(), l = LETTERS[bDay]; S.own.splice(bDay, 1); useMode(S.mode); save(); render(true); toast(`${l} günü silindi.`, bUndo(b)); },
     bdel: () => ask('Programın silinsin mi?', 'Kendi programın silinir ve hazır programa dönersin. Antrenman geçmişin durur.', 'Programımı sil', () => { S.own = null; useMode('ready'); tab = 'today'; save(); render(true); }, true),
