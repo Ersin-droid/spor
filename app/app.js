@@ -9,17 +9,35 @@
   /* ---------- Hafıza ---------- */
   const fresh = () => ({
     v: 1, blocked: [], next: 'A', programStart: null, sessions: [], active: null, rest: null, hideInstall: false,
+    own: null, mode: 'ready',
     settings: { restBig: 120, restSmall: 90, ramp: true, sound: true, rem: null }
   });
   const num = (x, lo, hi, d) => { const n = Number(x); return x !== null && x !== '' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
-  const slotOf = k => [...PROGRAM.A, ...PROGRAM.B].find(s => s.k === k);
+  const LETTERS = 'ABCD', MAX_EX = 15;
+  const TAG = { onbacak: 'Bacak', arkabacak: 'Bacak', bilek: 'Bilek' };
+
+  /* Kullanıcının programındaki bir satırı ({k, id, sets, lo, hi, pair}) hazır programdaki bölüm biçimine çevirir.
+     Hareket elenirse önce en yakın alternatifler, sonra aynı bölgenin kalanları denenir. */
+  function ownSlot(it) {
+    const near = [...PROGRAM.A, ...PROGRAM.B].map(x => x.pool).filter(x => x.includes(it.id)).sort((a, b) => a.indexOf(it.id) - b.indexOf(it.id))[0] || [];
+    const g = EX[it.id].g, same = Object.keys(EX).filter(x => EX[x].g === g);
+    return { ...it, own: 1, t: TAG[g] || GROUPS[g], pool: [...new Set([it.id, ...near, ...same])] };
+  }
+  const slotOf = (k, st = S) => [...PROGRAM.A, ...PROGRAM.B].find(s => s.k === k) || (st.own ? st.own.flat().filter(x => x.k === k).map(ownSlot)[0] : undefined);
+  /* Dönüşümlü yapılan iki hareket yan yana durmalı; ayrılırlarsa eşleşme kalkar. */
+  function fixPairs(list) {
+    list.forEach((x, i) => { if (x.pair && ![list[i - 1], list[i + 1]].some(y => y && y.k === x.pair && y.pair === x.k)) x.pair = null; });
+    return list;
+  }
+
+  const dayKeys = (st = S) => st.mode === 'own' && st.own ? st.own.map((_, i) => LETTERS[i]) : ['A', 'B'];
 
   /* Yedekten ya da eski kayıttan gelen veriyi güvenli hale getirir. */
   function clean(raw) {
     const s = fresh();
     if (!raw || typeof raw !== 'object') return s;
     const arr = x => Array.isArray(x) ? x : [];
-    const day = d => d === 'B' ? 'B' : 'A';
+    const day = d => typeof d === 'string' && d.length === 1 && LETTERS.includes(d) ? d : 'A';
     s.blocked = [...new Set(arr(raw.blocked).filter(id => EX[id]))];
     s.next = day(raw.next);
     s.programStart = num(raw.programStart, 0, 9e15, null);
@@ -30,6 +48,20 @@
         id: e.id, sets: arr(e.sets).filter(Boolean).map(t => ({ w: num(t.w, 0, 2000, null), r: num(t.r, 0, 999, 0) }))
       }))
     })).sort((a, b) => a.start - b.start);
+    if (Array.isArray(raw.own) && raw.own.length) {
+      const ks = new Set(); let n = 1;
+      const fresher = () => { while (ks.has('u' + n)) n++; return 'u' + n; };
+      s.own = raw.own.slice(0, LETTERS.length).map(d => {
+        const ids = new Set();
+        return fixPairs(arr(d).filter(x => x && EX[x.id] && !ids.has(x.id) && ids.add(x.id)).slice(0, MAX_EX).map(x => {
+          const k = /^u\d{1,6}$/.test(x.k) && !ks.has(x.k) ? x.k : fresher(); ks.add(k);
+          const lo = Math.round(num(x.lo, 1, 600, 10));
+          return { k, id: x.id, sets: Math.round(num(x.sets, 1, 8, 3)), lo, hi: Math.round(num(x.hi, lo, 600, Math.max(lo, 12))), pair: typeof x.pair === 'string' ? x.pair : null };
+        }));
+      });
+      s.mode = raw.mode === 'own' ? 'own' : 'ready';
+    }
+    if (!dayKeys(s).includes(s.next)) s.next = 'A';
     const g = raw.settings || {};
     s.settings.restBig = num(g.restBig, 30, 300, 120);
     s.settings.restSmall = num(g.restSmall, 30, 300, 90);
@@ -40,7 +72,7 @@
     if (a && Number.isFinite(a.start) && Array.isArray(a.slots)) {
       s.active = {
         day: day(a.day), start: a.start, extra: arr(a.extra).filter(e => e && EX[e.id]),
-        slots: a.slots.filter(x => x && EX[x.ex] && slotOf(x.k)).map(x => ({
+        slots: a.slots.filter(x => x && EX[x.ex] && slotOf(x.k, s)).map(x => ({
           k: x.k, ex: x.ex, skip: !!x.skip,
           sets: arr(x.sets).filter(Boolean).map(t => ({ w: num(t.w, 0, 2000, null), r: num(t.r, 0, 999, 0), d: !!t.d }))
         }))
@@ -60,18 +92,43 @@
   const blocked = id => S.blocked.includes(id);
   const rampOn = () => S.settings.ramp && (!S.programStart || Date.now() - S.programStart < RAMP_DAYS * DAY);
   const setCount = sl => Math.max(1, sl.sets - (sl.ramp && rampOn() ? 1 : 0));
-  const range = (sl, id) => { const e = EX[id]; return e.lo ? [e.lo, e.hi] : [sl.lo, sl.hi]; };
+  const range = (sl, id) => {
+    const e = EX[id];
+    if (sl.own && id === sl.id) return [sl.lo, sl.hi];
+    if (e.lo) return [e.lo, e.hi];
+    return sl.own && EX[sl.id].lo ? [10, 15] : [sl.lo, sl.hi];
+  };
+  const span = (lo, hi) => lo === hi ? lo : lo + '-' + hi;
+  const isOwn = () => S.mode === 'own' && !!S.own;
+  const daySlots = day => isOwn() ? (S.own[LETTERS.indexOf(day)] || []).map(ownSlot) : PROGRAM[day] || [];
   const unit = id => EX[id].sec ? 'sn' : 'tekrar';
 
   /* Her bölüm için elenmemiş ilk hareket; aynı gün içinde tekrar etmez. */
   function plan(day) {
-    const used = new Set(), out = [];
-    for (const sl of PROGRAM[day]) {
-      const id = sl.pool.find(x => !blocked(x) && !used.has(x));
+    return planOf(daySlots(day));
+  }
+  function planOf(slots) {
+    const used = new Set(slots.filter(x => x.own && !blocked(x.id)).map(x => x.id)), out = [];
+    for (const sl of slots) {
+      const id = sl.own && !blocked(sl.id) ? sl.id : sl.pool.find(x => !blocked(x) && !used.has(x));
       if (id) used.add(id);
       out.push({ sl, id: id || null });
     }
     return out;
+  }
+  /* Ortalama süre: set başına 40 sn, dinlenmeler, hareket geçişleri ve 5 dk ısınma. */
+  function minutes(list) {
+    let t = 300;
+    for (const { sl, id } of list) if (id) {
+      const rest = EX[id].big ? S.settings.restBig : S.settings.restSmall;
+      t += 60 + setCount(sl) * ((EX[id].uni ? 70 : 40) + (sl.pair ? rest / 2 : rest));
+    }
+    return Math.max(5, Math.round(t / 300) * 5);
+  }
+  function nextDay(day) {
+    const ks = dayKeys(), i = ks.indexOf(day);
+    for (let n = 1; n <= ks.length; n++) { const d = ks[(i + n) % ks.length]; if (daySlots(d).length) return d; }
+    return ks[0];
   }
   function nextCandidate(sl, cur) {
     const used = new Set(S.active ? S.active.slots.map(x => x.ex) : []);
@@ -180,24 +237,25 @@
 
   function viewToday() {
     if (S.active) return viewActive();
-    const day = dayView || S.next, list = plan(day), last = S.sessions[S.sessions.length - 1];
+    const ks = dayKeys(), day = ks.includes(dayView) ? dayView : S.next, list = plan(day), own = isOwn(), last = S.sessions[S.sessions.length - 1];
     let status = 'İlk antrenmanın hazır.';
     if (last) {
       const n = daysAgo(last.start);
-      status = `Son antrenman ${agoText(n)}. ` + (n < 2 ? 'Kasların için bir gün daha dinlenmek iyi olur.' : 'Bugün antrenman günü.');
+      status = `Son antrenman ${agoText(n)}. ` + (n >= 2 ? 'Bugün antrenman günü.' : own && !list.some(x => x.id && last.ex.some(e => EX[e.id].g === EX[x.id].g)) ? 'Bu gündeki bölgeleri son antrenmanda çalıştırmadın.' : 'Kasların için bir gün daha dinlenmek iyi olur.');
     }
     const sets = list.filter(x => x.id).reduce((a, x) => a + setCount(x.sl), 0);
     return `
       ${!isApp() && !S.hideInstall ? `<section class="note"><p><b>Tam ekran kullan.</b> Uygulamayı iPhone'unun ana ekranına ekle.</p><div class="row"><button class="btn small" data-act="install">Nasıl eklenir?</button><button class="btn small ghost" data-act="hideInstall">Gizle</button></div></section>` : ''}
       <header class="top"><h1>${day} günü</h1><p>${status}</p></header>
-      <div class="seg" role="group" aria-label="Antrenman günü">
-        ${['A', 'B'].map(d => `<button data-act="day" data-v="${d}" aria-pressed="${d === day}">${d} günü${d === S.next ? ' <small>sırada</small>' : ''}</button>`).join('')}
-      </div>
-      <button class="btn main" data-act="start" data-v="${day}">Antrenmanı başlat</button>
-      <p class="meta">${list.filter(x => x.id).length} hareket, ${sets} set, yaklaşık 60 dakika${rampOn() ? '. İlk 3 hafta alışma dönemi: ikinci biseps ve bilek hareketleri 1 set az.' : ''}</p>
+      ${ks.length > 1 ? `<div class="seg" role="group" aria-label="Antrenman günü">
+        ${ks.map(d => `<button data-act="day" data-v="${d}" aria-pressed="${d === day}">${d} günü${d === S.next ? ' <small>sırada</small>' : ''}</button>`).join('')}
+      </div>` : ''}
+      ${list.length ? `<button class="btn main" data-act="start" data-v="${day}">Antrenmanı başlat</button>` : '<p class="note">Bu günde hareket yok. Aşağıdan programını düzenleyip ekle.</p>'}
+      <button class="btn ghost edit" data-act="${S.own && own ? 'build' : 'buildNew'}" data-v="${day}">${own ? 'Programımı düzenle' : S.own ? 'Kendi programım' : 'Kendi programımı oluştur'}</button>
+      <p class="meta">${list.filter(x => x.id).length} hareket, ${sets} set, yaklaşık ${own ? minutes(list) : 60} dakika${!own && rampOn() ? '. İlk 3 hafta alışma dönemi: ikinci biseps ve bilek hareketleri 1 set az.' : ''}</p>
       <ul class="list">${list.map(({ sl, id }) => id ? `
         <li><button class="card" data-act="form" data-id="${id}" data-k="${sl.k}">
-          ${thumb(id)}<span class="txt"><span class="tag ${sl.t === 'Biseps' || sl.t === 'Bilek' ? 'hot' : ''}">${sl.t}</span><b>${esc(EX[id].n)}</b><span>${setCount(sl)} set, ${range(sl, id).join('-')} ${unit(id)}</span></span>
+          ${thumb(id)}<span class="txt"><span class="tag ${sl.t === 'Biseps' || sl.t === 'Bilek' ? 'hot' : ''}">${sl.t}</span><b>${esc(EX[id].n)}</b><span>${setCount(sl)} set, ${span(...range(sl, id))} ${unit(id)}</span></span>
         </button></li>` : `
         <li class="gone"><span class="tag">${sl.t}</span> Bu bölümde yapabileceğin hareket kalmadı. <button class="link" data-act="tab" data-v="moves">Hareketlerim</button></li>`).join('')}
       </ul>
@@ -221,7 +279,7 @@
   function activeCard(x, cur) {
     const sl = slotOf(x.k), e = EX[x.ex], [lo, hi] = range(sl, x.ex), p = partner(x), isOpen = openK === x.k && !x.skip;
     const i = x.sets.findIndex(t => !t.d), last = lastFor(x.ex);
-    const state = x.skip ? 'Bugün atlandı' : `${doneN(x)}/${x.sets.length} set, ${lo}-${hi} ${unit(x.ex)}`;
+    const state = x.skip ? 'Bugün atlandı' : `${doneN(x)}/${x.sets.length} set, ${span(lo, hi)} ${unit(x.ex)}`;
     const head = `<div class="card ${finished(x) ? 'done' : ''}">
         <button class="pic" data-act="form" data-id="${x.ex}" data-k="${x.k}" aria-label="${esc(e.n)} formunu göster">${thumb(x.ex)}<span>Form</span></button>
         <button class="txt" data-act="open" data-k="${x.k}" aria-expanded="${isOpen}"><span class="tag ${sl.t === 'Biseps' || sl.t === 'Bilek' ? 'hot' : ''}">${sl.t}</span><b>${esc(e.n)}</b><span>${state}</span></button>
@@ -230,7 +288,7 @@
     if (!isOpen) return `<li class="ex">${head}</li>`;
     const t = x.sets[i];
     return `<li class="ex open">${head}
-      ${p ? `<p class="pair">${esc(EX[p.ex].n)} ile dönüşümlü yap.${x.k === 'B6' || x.k === 'B7' ? ' Tek kablo varsa önce birini bitir.' : ''}</p>` : ''}
+      ${p ? `<p class="pair">${esc(EX[p.ex].n)} ile dönüşümlü yap.${e.eq === 'Kablo' && EX[p.ex].eq === 'Kablo' ? ' Tek kablo varsa önce birini bitir.' : ''}</p>` : ''}
       <p class="hint">${last ? 'Geçen sefer: ' + last.map(s => setText(x.ex, s)).join(', ') + '. ' : ''}${esc(suggest(sl, x.ex).text)}${e.uni ? ' Tekrar sayısı tek taraf içindir.' : ''}${!e.bw && /Dumbbell/.test(e.eq) ? ' Tek dumbbell ağırlığını yaz.' : ''}</p>
       <div class="chips">${x.sets.map((s, n) => `<button class="chip ${s.d ? 'on' : n === i ? 'now' : ''}" data-act="chip" data-k="${x.k}" data-i="${n}" ${s.d ? `aria-label="${n + 1}. seti düzelt"` : 'disabled'}>${s.d ? esc(setText(x.ex, s)) : n + 1 + '. set'}</button>`).join('')}<button class="chip add" data-act="addset" data-k="${x.k}" aria-label="Set ekle">+</button></div>
       ${t ? `<div class="entry">
@@ -303,8 +361,10 @@
         <label class="field check"><span>Süre bitince ses çal</span><input type="checkbox" data-set="sound" ${S.settings.sound ? 'checked' : ''}></label>
         <p class="hint">Ses, uygulama ekranda açıkken çalar. Telefonun sessizdeyse duyulmayabilir.</p></section>
       <section class="box"><h2>Program</h2>
-        <label class="field check"><span>İlk 3 hafta alışma dönemi</span><input type="checkbox" data-set="ramp" ${S.settings.ramp ? 'checked' : ''}></label>
-        <p class="hint">Bileklerin ve dirseklerin alışsın diye ikinci biseps ve bilek hareketleri 1 set az başlar.</p></section>
+        ${S.own ? `<label class="field"><span>Kullandığın</span><select data-mode><option value="ready">Hazır program</option><option value="own" ${isOwn() ? 'selected' : ''}>Kendi programım</option></select></label>` : ''}
+        <button class="btn small" data-act="${S.own ? 'build' : 'buildNew'}">${S.own ? 'Programımı düzenle' : 'Kendi programımı oluştur'}</button>
+        ${isOwn() ? '</section>' : `<label class="field check"><span>İlk 3 hafta alışma dönemi</span><input type="checkbox" data-set="ramp" ${S.settings.ramp ? 'checked' : ''}></label>
+        <p class="hint">Bileklerin ve dirseklerin alışsın diye ikinci biseps ve bilek hareketleri 1 set az başlar.</p></section>`}
       <section class="box"><h2>Yedek</h2><p class="hint">Kayıtların sadece bu telefonda durur. Uygulamayı silmeden önce yedek al.</p>
         <div class="row"><button class="btn small" data-act="export">Yedek al</button><button class="btn small ghost" data-act="import">Yedek yükle</button></div>
         <input type="file" id="file" accept=".json,application/json" hidden>
@@ -317,10 +377,77 @@
     return new Date(t).toISOString().slice(0, 10);
   }
 
-  const VIEWS = { today: viewToday, moves: viewMoves, history: viewHistory, settings: viewSettings };
+  /* ---------- Kendi programım ---------- */
+  let bDay = 0, bGroup = null, bSwap = null;
+  const bList = () => S.own[bDay];
+  const bItem = k => bList().find(x => x.k === k);
+  const newK = () => 'u' + (Math.max(0, ...S.own.flat().map(x => +x.k.slice(1))) + 1);
+  function defaults(id) {
+    const e = EX[id];
+    if (e.lo) return { sets: 3, lo: e.lo, hi: e.hi };
+    return e.g === 'bilek' ? { sets: 2, lo: 12, hi: 20 } : e.big ? { sets: 3, lo: 8, hi: 12 } : { sets: 3, lo: 10, hi: 15 };
+  }
+  function copyReady() {
+    let n = 1;
+    return ['A', 'B'].map(d => {
+      const list = planOf(PROGRAM[d]).filter(x => x.id), name = {};
+      list.forEach(x => { name[x.sl.k] = 'u' + n++; });
+      return fixPairs(list.map(({ sl, id }) => { const [lo, hi] = range(sl, id); return { k: name[sl.k], id, sets: sl.sets, lo, hi, pair: name[sl.pair] || null }; }));
+    });
+  }
+  function useMode(m) { S.mode = m; dayView = null; if (!dayKeys().includes(S.next)) S.next = 'A'; if (!daySlots(S.next).length) S.next = nextDay(S.next); }
+  const busy = () => { if (!S.active) return false; closeSheet(); toast('Önce bugünkü antrenmanı bitir.'); return true; };
+
+  function viewBuild() {
+    if (!S.own || S.active) { tab = 'today'; return viewToday(); }
+    bDay = Math.min(bDay, S.own.length - 1);
+    const list = bList(), pl = planOf(list.map(ownSlot)), cnt = {};
+    pl.forEach(({ sl, id }) => { if (id) cnt[sl.t] = (cnt[sl.t] || 0) + sl.sets; });
+    const all = new Set(S.own.flat().map(x => ownSlot(x).t)), miss = ['Bacak', 'Göğüs', 'Sırt', 'Omuz', 'Triceps', 'Biseps', 'Bilek'].filter(t => !all.has(t));
+    return `<header class="top"><h1>Programım</h1><p>Bir kez kur, istediğin zaman değiştir. Her değişiklik hemen kaydedilir.</p></header>
+      <div class="seg" role="group" aria-label="Programın günleri">
+        ${S.own.map((_, i) => `<button data-act="bday" data-v="${i}" aria-pressed="${i === bDay}">${LETTERS[i]} günü</button>`).join('')}
+        ${S.own.length < LETTERS.length ? '<button data-act="badd" aria-label="Yeni gün ekle">+ Gün</button>' : ''}
+      </div>
+      <p class="meta">${list.length ? `${list.length} hareket, yaklaşık ${minutes(pl)} dakika. Set: ${Object.keys(cnt).map(t => t.toLocaleLowerCase('tr') + '\u00a0' + cnt[t]).join(', ')}.` : 'Bu gün boş. Aşağıdan hareket ekle.'}</p>
+      <ul class="list">${pl.map(({ sl, id }, i) => `
+        <li class="move build"><button class="card" data-act="bedit" data-k="${sl.k}">${thumb(sl.id)}<span class="txt"><span class="tag ${sl.t === 'Biseps' || sl.t === 'Bilek' ? 'hot' : ''}">${sl.t}</span><b>${esc(EX[sl.id].n)}</b>
+          <span>${sl.sets} set, ${span(sl.lo, sl.hi)} ${unit(sl.id)}${sl.pair ? (list[i + 1] && list[i + 1].k === sl.pair ? '. Alttakiyle dönüşümlü' : '. Üsttekiyle dönüşümlü') : ''}${blocked(sl.id) ? (id ? `. Elendi, yerine ${esc(EX[id].n)}` : '. Elendi, yerine hareket yok') : ''}</span></span></button>
+          <span class="ord"><button data-act="bmove" data-k="${sl.k}" data-v="-1" ${i ? '' : 'disabled'} aria-label="${esc(EX[sl.id].n)}, yukarı taşı">↑</button><button data-act="bmove" data-k="${sl.k}" data-v="1" ${i < list.length - 1 ? '' : 'disabled'} aria-label="${esc(EX[sl.id].n)}, aşağı taşı">↓</button></span></li>`).join('')}</ul>
+      <div class="acts"><button class="btn ${list.length ? 'ghost' : 'main'}" data-act="bpick">Hareket ekle</button>
+        <button class="btn ${list.length ? 'main' : 'ghost'}" data-act="buse">${isOwn() ? 'Tamam' : 'Bu programı kullan'}</button></div>
+      ${miss.length && list.length ? `<p class="meta">Programında şu an olmayan bölgeler: ${miss.map(t => t.toLocaleLowerCase('tr')).join(', ')}.</p>` : ''}
+      ${S.own.length > 1 ? `<button class="link danger" data-act="bdelDay">${LETTERS[bDay]} gününü sil</button>` : ''}
+      <button class="link danger" data-act="bdel">Programımı sil</button>`;
+  }
+  function pickSheet() {
+    const has = new Set(bList().map(x => x.id)), cur = bSwap && bItem(bSwap);
+    const ids = Object.keys(EX).filter(id => !blocked(id) && (!bGroup || EX[id].g === bGroup) && !(cur && has.has(id)));
+    sheet(`<h2>${cur ? 'Yerine ne gelsin?' : 'Hareket ekle'}</h2>
+      <p class="hint">${cur ? `${esc(EX[cur.id].n)} yerine geçecek hareketi seç.` : `${LETTERS[bDay]} gününe istediğin kadarını seç. Seçili olana dokunursan çıkar.`}</p>
+      <div class="chips pick"><button class="chip ${bGroup ? '' : 'now'}" data-act="bgroup" data-v="">Hepsi</button>${Object.keys(GROUPS).map(g => `<button class="chip ${bGroup === g ? 'now' : ''}" data-act="bgroup" data-v="${g}">${GROUPS[g]}</button>`).join('')}</div>
+      <div class="list" role="group" aria-label="Hareketler">${ids.map(id => `<button class="card" data-act="btoggle" data-id="${id}" aria-pressed="${has.has(id)}">${thumb(id)}<span class="txt"><b>${esc(EX[id].n)}</b><span>${GROUPS[EX[id].g]}, ${EX[id].eq}</span></span><span class="mark" aria-hidden="true"></span></button>`).join('') || '<p class="hint">Bu bölgede seçilecek başka hareket yok.</p>'}</div>
+      <div class="acts stick"><button class="btn main" data-act="close">${cur ? 'Vazgeç' : 'Bitti'}</button></div>`);
+  }
+  const bstep = (x, f, label, v) => `<div class="field"><span>${label}</span><span class="mini"><button data-act="bset" data-k="${x.k}" data-f="${f}" data-v="-1" aria-label="${label} azalt">−</button><b id="b_${f}" role="status">${v}</b><button data-act="bset" data-k="${x.k}" data-f="${f}" data-v="1" aria-label="${label} artır">+</button></span></div>`;
+  function editSheet(k) {
+    const x = bItem(k), l = bList(), nx = l[l.indexOf(x) + 1], u = EX[x.id].sec ? 'saniye' : 'tekrar', canPair = nx && (!x.pair || x.pair === nx.k) && (!nx.pair || nx.pair === x.k);
+    sheet(`<h2>${esc(EX[x.id].n)}</h2><p class="hint">${LETTERS[bDay]} günü</p>
+      ${bstep(x, 'sets', 'Set', x.sets)}${bstep(x, 'lo', 'En az ' + u, x.lo)}${bstep(x, 'hi', 'En çok ' + u, x.hi)}
+      ${canPair ? `<label class="field check"><span>${esc(EX[nx.id].n)} ile dönüşümlü yap</span><input type="checkbox" data-pair="${k}" ${x.pair ? 'checked' : ''}></label><p class="hint">Bir setten sonra dinlenmeden diğerine geçersin. Süreyi kısaltır.</p>` : ''}
+      <div class="acts"><button class="btn main" data-act="close">Tamam</button>
+        <button class="btn ghost" data-act="form" data-id="${x.id}">Nasıl yapılır?</button>
+        <button class="btn ghost" data-act="bswap" data-k="${k}">Başka hareketle değiştir</button>
+        <button class="btn warn" data-act="bremove" data-k="${k}">Programdan çıkar</button></div>`);
+  }
+  /* Geri al yalnızca programı döndürür; bu arada başlayan antrenmana dokunmaz. */
+  function bUndo(before) { return () => { if (busy()) return; const b = JSON.parse(before); S.own = b.own; useMode(b.mode); save(); render(); }; }
+  const bSnap = () => JSON.stringify({ own: S.own, mode: S.mode });
+
+  const VIEWS = { build: viewBuild, today: viewToday, moves: viewMoves, history: viewHistory, settings: viewSettings };
   function render(top) {
     $('#view').innerHTML = VIEWS[tab]();
-    document.querySelectorAll('nav button').forEach(b => b.dataset.v === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+    document.querySelectorAll('nav button').forEach(b => b.dataset.v === (tab === 'build' ? 'today' : tab) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
     window.Fig.scan($('#view')); tick();
     if (top) window.scrollTo(0, 0);
   }
@@ -371,7 +498,9 @@
       if (n) { replaceIn(x, n); msg = `${EX[id].n} elendi, yerine ${EX[n].n} geldi.`; }
       else { x.skip = true; msg = `${EX[id].n} elendi, yerine geçecek hareket kalmadı.`; }
     } else {
-      const day = dayView || S.next, sl = PROGRAM[day].findIndex(s => s.pool.find(p => p === id || !blocked(p)) === id), n = sl >= 0 && plan(day)[sl].id;
+      const day = dayView || S.next, was = JSON.parse(before).blocked, old = daySlots(day), now = plan(day);
+      S.blocked = was; const sl = plan(day).findIndex(x => x.id === id); S.blocked = [...was, id];
+      const n = old.length && sl >= 0 && now[sl].id;
       if (n && tab === 'today') msg = `${EX[id].n} elendi, yerine ${EX[n].n} geldi.`;
     }
     save(); closeSheet(); render();
@@ -384,9 +513,9 @@
     const go = () => {
       const end = Date.now(), sets = ex.reduce((n, e) => n + e.sets.length, 0), g = k => ex.reduce((n, e) => n + (EX[e.id].g === k ? e.sets.length : 0), 0);
       S.sessions.push({ day: a.day, start: a.start, end, ex });
-      S.next = a.day === 'A' ? 'B' : 'A'; S.active = null; S.rest = null; dayView = null; openK = null;
+      S.next = nextDay(a.day); S.active = null; S.rest = null; dayView = null; openK = null;
       save(); keepAwake(); render(true);
-      sheet(`<h2>Eline sağlık</h2><dl class="stats"><div><dt>Süre</dt><dd>${Math.max(1, Math.round((end - a.start) / 60000))}<small> dk</small></dd></div><div><dt>Set</dt><dd>${sets}</dd></div><div><dt>Biseps + bilek</dt><dd>${g('biseps') + g('bilek')}</dd></div></dl><p>Sıradaki antrenman: ${S.next} günü. En az bir gün dinlen.</p><div class="acts"><button class="btn main" data-act="close">Tamam</button></div>`);
+      sheet(`<h2>Eline sağlık</h2><dl class="stats"><div><dt>Süre</dt><dd>${Math.max(1, Math.round((end - a.start) / 60000))}<small> dk</small></dd></div><div><dt>Set</dt><dd>${sets}</dd></div><div><dt>Biseps + bilek</dt><dd>${g('biseps') + g('bilek')}</dd></div></dl><p>Sıradaki antrenman: ${S.next} günü.${isOwn() ? '' : ' En az bir gün dinlen.'}</p><div class="acts"><button class="btn main" data-act="close">Tamam</button></div>`);
     };
     const left = a.slots.filter(x => !finished(x)).length;
     left ? ask('Antrenman bitsin mi?', `${left} hareket yarım ya da yapılmadı. Tamamladığın setler kaydedilir.`, 'Bitir ve kaydet', go) : go();
@@ -397,6 +526,51 @@
     tab: d => { tab = d.v; draft = null; render(true); },
     day: d => { dayView = d.v; render(); },
     form: d => formSheet(d.id, d.k),
+    build: d => { if (busy()) return; const i = isOwn() ? LETTERS.indexOf(d.v || S.next) : 0; bDay = Math.max(0, i); tab = 'build'; closeSheet(); render(true); },
+    buildNew: () => {
+      if (busy()) return;
+      if (S.own) return ACT.build({});
+      sheet(`<h2>Kendi programın</h2><p>Hareketleri, sırasını, set ve tekrar sayılarını sen seçersin. Bir kez kurman yeter.</p><div class="acts"><button class="btn main" data-act="bnew" data-v="copy">Hazır programı kopyala, değiştir</button><button class="btn ghost" data-act="bnew" data-v="blank">Boş başla</button></div><p class="hint">Hazır program silinmez. Ayarlar'dan ona dönebilirsin.</p>`);
+    },
+    bnew: d => { S.own = d.v === 'copy' ? copyReady() : [[]]; S.mode = 'ready'; save(); ACT.build({}); },
+    bday: d => { bDay = +d.v; render(); },
+    badd: () => { if (S.own.length >= LETTERS.length) return; S.own.push([]); bDay = S.own.length - 1; save(); render(); },
+    bdelDay: () => { const b = bSnap(), l = LETTERS[bDay]; S.own.splice(bDay, 1); useMode(S.mode); save(); render(true); toast(`${l} günü silindi.`, bUndo(b)); },
+    bdel: () => ask('Programın silinsin mi?', 'Kendi programın silinir ve hazır programa dönersin. Antrenman geçmişin durur.', 'Programımı sil', () => { S.own = null; useMode('ready'); tab = 'today'; save(); render(true); }, true),
+    buse: () => {
+      const i = S.own.findIndex(x => !x.length);
+      if (i >= 0) { bDay = i; render(true); return toast(S.own.length > 1 ? `${LETTERS[i]} günü boş. Hareket ekle ya da günü sil.` : 'Önce hareket ekle.'); }
+      const was = isOwn(); if (!was) useMode('own');
+      dayView = null; tab = 'today'; save(); render(true); if (!was) toast('Artık kendi programını kullanıyorsun.');
+    },
+    bpick: () => { bSwap = null; bGroup = null; pickSheet(); },
+    bgroup: d => { bGroup = d.v || null; pickSheet(); },
+    btoggle: (d, el) => {
+      const l = bList(), at = l.findIndex(x => x.id === d.id);
+      if (bSwap) {
+        const x = bItem(bSwap), sameKind = !EX[x.id].lo && !EX[d.id].lo;
+        x.id = d.id; if (!sameKind) { const f = defaults(d.id); x.lo = f.lo; x.hi = f.hi; }
+        bSwap = null; save(); closeSheet(); return render();
+      }
+      if (at >= 0) l.splice(at, 1);
+      else if (l.length >= MAX_EX) { closeSheet(); return toast(`Bir güne en fazla ${MAX_EX} hareket eklenir.`); }
+      else l.push({ k: newK(), id: d.id, ...defaults(d.id), pair: null });
+      fixPairs(l); el.setAttribute('aria-pressed', at < 0); save(); render();
+    },
+    bedit: d => editSheet(d.k),
+    bswap: d => { bSwap = d.k; bGroup = EX[bItem(d.k).id].g; pickSheet(); },
+    bmove: d => {
+      const l = bList(), i = l.findIndex(x => x.k === d.k), j = i + +d.v; if (j < 0 || j >= l.length) return;
+      [l[i], l[j]] = [l[j], l[i]]; fixPairs(l); save(); render();
+      const q = v => document.querySelector(`[data-act="bmove"][data-k="${d.k}"][data-v="${v}"]:not(:disabled)`), el = q(d.v) || q(-d.v); if (el) el.focus({ preventScroll: true });
+    },
+    bset: d => {
+      const x = bItem(d.k), st = d.f !== 'sets' && EX[x.id].sec ? 5 : 1, max = d.f === 'sets' ? 8 : EX[x.id].sec ? 300 : 50;
+      x[d.f] = Math.min(max, Math.max(st, x[d.f] + +d.v * st));
+      if (d.f === 'lo') x.hi = Math.max(x.hi, x.lo); if (d.f === 'hi') x.lo = Math.min(x.lo, x.hi);
+      ['sets', 'lo', 'hi'].forEach(f => { $('#b_' + f).textContent = x[f]; }); save(); render();
+    },
+    bremove: d => { const b = bSnap(), l = bList(), x = bItem(d.k); l.splice(l.indexOf(x), 1); fixPairs(l); save(); closeSheet(); render(); toast(`${EX[x.id].n} çıkarıldı.`, bUndo(b)); },
     close: closeSheet,
     yes: () => { const f = askFn; askFn = null; closeSheet(); f && f(); },
     install: () => sheet(`<h2>Ana ekrana ekle</h2><ol><li>Bu sayfayı iPhone'unda <b>Safari</b> ile aç.</li><li><b>Paylaş</b> düğmesine dokun (kareden çıkan yukarı ok).</li><li>Aşağı kaydır, <b>Ana Ekrana Ekle</b>'yi seç.</li><li><b>Ekle</b>'ye dokun ve uygulamayı ana ekrandaki simgesinden aç.</li></ol><p class="hint">Kayıtların Safari'de değil bu simgeyle açılan uygulamada tutulur. Hep oradan gir.</p><div class="acts"><button class="btn main" data-act="close">Tamam</button></div>`),
@@ -457,7 +631,7 @@
       const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     },
     import: () => $('#file').click(),
-    reset: () => ask('Her şey silinsin mi?', 'Antrenman geçmişin, ağırlıkların, elediğin hareketler ve ayarların kalıcı olarak silinir.', 'Hepsini sil', () => { S = fresh(); draft = null; save(); keepAwake(); render(true); toast('Uygulama sıfırlandı.'); }, true)
+    reset: () => ask('Her şey silinsin mi?', 'Antrenman geçmişin, ağırlıkların, elediğin hareketler, kendi programın ve ayarların kalıcı olarak silinir.', 'Hepsini sil', () => { S = fresh(); draft = null; save(); keepAwake(); render(true); toast('Uygulama sıfırlandı.'); }, true)
   };
   function spread(x, i, f) { for (let n = i + 1; n < x.sets.length; n++) if (!x.sets[n].d) x.sets[n][f] = x.sets[i][f]; }
 
@@ -476,6 +650,8 @@
   document.addEventListener('change', async e => {
     const el = e.target, d = el.dataset;
     if (d.rem) { if (!el.value) { el.value = draft[d.rem]; return; } draft[d.rem] = el.value; render(); }
+    if ('mode' in d) { if (S.active) { render(); return toast('Önce bugünkü antrenmanı bitir.'); } if (el.value === 'own' && !S.own.some(x => x.length)) { render(); return toast('Programın boş. Önce hareket ekle.'); } useMode(el.value); save(); render(); }
+    if (d.pair) { const l = bList(), x = bItem(d.pair), y = l[l.indexOf(x) + 1]; x.pair = el.checked ? y.k : null; y.pair = el.checked ? x.k : null; save(); render(); }
     if (d.set) { S.settings[d.set] = el.type === 'checkbox' ? el.checked : +el.value; save(); }
     if (el.id === 'file' && el.files[0]) {
       let raw; try { raw = JSON.parse(await el.files[0].text()); } catch (x) { raw = null; }

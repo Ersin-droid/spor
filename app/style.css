@@ -45,7 +45,7 @@ p { margin: 0; }
 .link.danger { color: var(--red); display: block; margin: 8px auto 0; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 
-.seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--card); border-radius: 14px; padding: 4px; margin-bottom: 12px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--card); border-radius: 14px; padding: 4px; margin-bottom: 12px; }
 .seg button { min-height: 44px; border-radius: 11px; color: var(--dim); font-weight: 600; }
 .seg button[aria-pressed="true"] { background: var(--raise); color: var(--ink); }
 .seg small { color: var(--yellow); font-weight: 600; }
@@ -98,6 +98,20 @@ section.note { margin-top: 0; }
 .move .card { background: none; } .move .card canvas { width: 80px; height: 62px; }
 .move .txt b { font-size: 16px; }
 .move.off canvas { opacity: .45; }
+
+.edit { margin-top: 10px; }
+.build { align-items: stretch; padding-right: 4px; }
+.build .card { padding-right: 0; }
+.ord { display: flex; flex-direction: column; justify-content: center; flex: none; }
+.ord button { width: 44px; height: 44px; font-size: 20px; color: var(--ink); border-radius: 12px; }
+.ord button:active { background: var(--raise); } .ord button:disabled { color: #4b565e; cursor: default; }
+.chips.pick { padding: 12px 0 14px; }
+#sheetBody .card { background: var(--bg); padding-right: 14px; } #sheetBody .card canvas { background: var(--card); width: 80px; height: 62px; }
+.mark { flex: none; width: 28px; height: 28px; border-radius: 50%; box-shadow: inset 0 0 0 2px #6d7982; display: grid; place-items: center; font-weight: 800; }
+[aria-pressed="true"] > .mark { background: var(--green); box-shadow: none; color: #04210f; } [aria-pressed="true"] > .mark::before { content: "✓"; }
+.stick { position: sticky; bottom: calc(-24px - var(--sb)); background: var(--card); padding: 12px 0 calc(24px + var(--sb)); margin-bottom: calc(-24px - var(--sb)); }
+.mini { display: flex; align-items: center; background: var(--bg); border-radius: 12px; flex: none; }
+.mini button { width: 52px; height: 48px; font-size: 24px; } .mini b { min-width: 40px; text-align: center; font-size: 20px; font-variant-numeric: tabular-nums; }
 
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0; }
 .stats div { background: var(--card); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; justify-content: space-between; }
