@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Full Body</title>
+<meta name="description" content="2 günde bir full body antrenman takibi">
+<meta name="theme-color" content="#12171a">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Full Body">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="view"></main>
+
+<div id="toast" role="status" hidden><span id="toastMsg"></span><button id="toastUndo" data-act="undo" hidden>Geri al</button></div>
+
+<div id="rest" hidden>
+  <i id="restFill"></i>
+  <span class="lbl">Dinlen</span><b id="restTime" role="timer"></b>
+  <button data-act="restAdd" data-v="-15" aria-label="15 saniye azalt">−15</button>
+  <button data-act="restAdd" data-v="15" aria-label="15 saniye ekle">+15</button>
+  <button data-act="restSkip">Geç</button>
+</div>
+
+<nav aria-label="Bölümler">
+  <button data-act="tab" data-v="today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6M6 6v12M18 6v12M21 9v6M6 12h12"/></svg>Bugün</button>
+  <button data-act="tab" data-v="moves"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 3-4M4 13l2 2 3-4M4 20l2 2 3-4M13 6h8M13 13h8M13 20h8"/></svg>Hareketlerim</button>
+  <button data-act="tab" data-v="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 3.5v5h5"/></svg>Geçmiş</button>
+  <button data-act="tab" data-v="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Ayarlar</button>
+</nav>
+
+<dialog id="sheet"><button class="x" data-act="close" aria-label="Kapat">×</button><div id="sheetBody"></div></dialog>
+
+<noscript>Bu uygulama için JavaScript açık olmalı.</noscript>
+<script src="exercises.js"></script>
+<script src="figure.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
