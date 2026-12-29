@@ -32,28 +32,31 @@
 
   const dayKeys = (st = S) => st.mode === 'own' && st.own ? st.own.map((_, i) => LETTERS[i]) : ['A', 'B'];
 
+  const known = id => typeof id === 'string' && Object.prototype.hasOwnProperty.call(EX, id);
+
   /* Yedekten ya da eski kayıttan gelen veriyi güvenli hale getirir. */
   function clean(raw) {
     const s = fresh();
     if (!raw || typeof raw !== 'object') return s;
     const arr = x => Array.isArray(x) ? x : [];
+    /* Dosyadan gelen setler yalnızca sayı olarak alınır; metin geçerse sayfaya kod sızabilir. */
+    const sets = x => arr(x).filter(Boolean).map(t => ({ w: num(t.w, 0, 2000, null), r: num(t.r, 0, 999, 0) }));
+    const done = x => arr(x).filter(e => e && known(e.id)).map(e => ({ id: e.id, sets: sets(e.sets) }));
     const day = d => typeof d === 'string' && d.length === 1 && LETTERS.includes(d) ? d : 'A';
-    s.blocked = [...new Set(arr(raw.blocked).filter(id => EX[id]))];
+    s.blocked = [...new Set(arr(raw.blocked).filter(known))];
     s.next = day(raw.next);
     s.programStart = num(raw.programStart, 0, 9e15, null);
     s.hideInstall = !!raw.hideInstall;
     s.sessions = arr(raw.sessions).filter(x => x && Number.isFinite(x.start)).map(x => ({
       day: day(x.day), start: x.start, end: num(x.end, x.start, 9e15, x.start),
-      ex: arr(x.ex).filter(e => e && EX[e.id]).map(e => ({
-        id: e.id, sets: arr(e.sets).filter(Boolean).map(t => ({ w: num(t.w, 0, 2000, null), r: num(t.r, 0, 999, 0) }))
-      }))
+      ex: done(x.ex)
     })).sort((a, b) => a.start - b.start);
     if (Array.isArray(raw.own) && raw.own.length) {
       const ks = new Set(); let n = 1;
       const fresher = () => { while (ks.has('u' + n)) n++; return 'u' + n; };
       s.own = raw.own.slice(0, LETTERS.length).map(d => {
         const ids = new Set();
-        return fixPairs(arr(d).filter(x => x && EX[x.id] && !ids.has(x.id) && ids.add(x.id)).slice(0, MAX_EX).map(x => {
+        return fixPairs(arr(d).filter(x => x && known(x.id) && !ids.has(x.id) && ids.add(x.id)).slice(0, MAX_EX).map(x => {
           const k = /^u\d{1,6}$/.test(x.k) && !ks.has(x.k) ? x.k : fresher(); ks.add(k);
           const lo = Math.round(num(x.lo, 1, 600, 10));
           return { k, id: x.id, sets: Math.round(num(x.sets, 1, 8, 3)), lo, hi: Math.round(num(x.hi, lo, 600, Math.max(lo, 12))), pair: typeof x.pair === 'string' ? x.pair : null };
@@ -71,8 +74,8 @@
     const a = raw.active;
     if (a && Number.isFinite(a.start) && Array.isArray(a.slots)) {
       s.active = {
-        day: day(a.day), start: a.start, extra: arr(a.extra).filter(e => e && EX[e.id]),
-        slots: a.slots.filter(x => x && EX[x.ex] && slotOf(x.k, s)).map(x => ({
+        day: day(a.day), start: a.start, extra: done(a.extra),
+        slots: a.slots.filter(x => x && known(x.ex) && slotOf(x.k, s)).map(x => ({
           k: x.k, ex: x.ex, skip: !!x.skip,
           sets: arr(x.sets).filter(Boolean).map(t => ({ w: num(t.w, 0, 2000, null), r: num(t.r, 0, 999, 0), d: !!t.d }))
         }))
